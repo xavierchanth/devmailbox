@@ -122,7 +122,7 @@ const PutSource = z
     url: z.string().openapi({
       description:
         "Mailpit's web address (with its webroot, if any). Credentials in it (http://user:pass@host) are sent as basic auth.",
-      example: "http://hades.example.ts.net:54324",
+      example: "http://devbox.example.ts.net:54324",
     }),
     mailbox: z.string().optional().openapi({ description: "Where its mail goes. Default: the source's name." }),
     routes: z.array(Route).optional().openapi({ description: "Checked in order before mailbox; the first match wins." }),

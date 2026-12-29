@@ -126,7 +126,8 @@ Made while planning the build (2026-11-12). Where these differ from the sections
   duplicates, and mail deleted in devmailbox stays deleted. Deletes in Mailpit are not mirrored:
   devmailbox is the archive, and a Mailpit on a temporary database loses everything on restart.
 - **Sources at runtime.** `PUT/DELETE /api/sources/{name}` adds and removes Mailpit sources
-  (stored, so they survive restarts), for controllers like alignctl. This is the one outbound
-  connection devmailbox makes; `sources.api: false` limits it to the config file.
+  (stored, so they survive restarts), so a dev environment controller can register each
+  workspace's Mailpit. This is the one outbound connection devmailbox makes; `sources.api: false`
+  limits it to the config file.
 - **Routes** (`{match: <query>, mailbox}`) let the SMTP sink and Mailpit sources send mail to other
   mailboxes. Not for Resend, whose reads are scoped to the key's mailbox.

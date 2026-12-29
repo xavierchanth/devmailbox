@@ -81,7 +81,7 @@ describe("a Mailpit source from the config", () => {
     );
     before = { html: html.ID, old: old.ID };
     server = await startServer(
-      withSources({ mailpit: [mailpitSettings({ name: "ws1", url: mailpit.url, mailbox: "hades-ws1", pollSeconds: 3600 })] }),
+      withSources({ mailpit: [mailpitSettings({ name: "ws1", url: mailpit.url, mailbox: "lab-ws1", pollSeconds: 3600 })] }),
     );
     api = client(server);
   });
@@ -94,7 +94,7 @@ describe("a Mailpit source from the config", () => {
     const found = await api.wait("source:ws1 to:dev@northwind.test");
     const m = await api.get(`/api/messages/${found.id}`);
     expect(m).toMatchObject({
-      mailbox: "hades-ws1",
+      mailbox: "lab-ws1",
       provider: "mailpit",
       source: "ws1",
       from: "Supabase Auth <noreply@mail.app.supabase.io>",
@@ -163,10 +163,10 @@ describe("a Mailpit source from the config", () => {
     await server.sources.syncAll();
     expect(await api.count("to:old@northwind.test")).toBe(0);
     // and a cleared mailbox stays cleared
-    const n = await api.count("mailbox:hades-ws1");
-    await api.call("DELETE", "/api/mailboxes/hades-ws1");
+    const n = await api.count("mailbox:lab-ws1");
+    await api.call("DELETE", "/api/mailboxes/lab-ws1");
     await server.sources.syncAll();
-    expect(await api.count("mailbox:hades-ws1")).toBe(0);
+    expect(await api.count("mailbox:lab-ws1")).toBe(0);
     expect(n).toBeGreaterThan(0);
   });
 
@@ -200,7 +200,7 @@ describe("a Mailpit source from the config", () => {
     expect(ws1).toMatchObject({
       kind: "mailpit",
       definedIn: "config",
-      mailbox: "hades-ws1",
+      mailbox: "lab-ws1",
       url: mailpit.url,
       settings: { backfill: true, events: true, pollSeconds: 3600 },
       status: { state: "live", error: null },
@@ -237,13 +237,13 @@ describe("Mailpit sources added through /api/sources", () => {
 
   test("PUT adds one, under a webroot, into its mailbox", async () => {
     await mailpit.receive({ from: "a@northwind.test", to: "ws2@northwind.test", subject: "Before", text: "x" });
-    const put = await api.call("PUT", "/api/sources/WS2", { url: `${mailpit.url}/`, mailbox: "hades-ws2" });
+    const put = await api.call("PUT", "/api/sources/WS2", { url: `${mailpit.url}/`, mailbox: "lab-ws2" });
     expect(put.status).toBe(201);
-    expect(put.body).toMatchObject({ name: "ws2", definedIn: "api", mailbox: "hades-ws2", url: mailpit.url });
+    expect(put.body).toMatchObject({ name: "ws2", definedIn: "api", mailbox: "lab-ws2", url: mailpit.url });
     const m = await api.wait("to:ws2@northwind.test");
-    expect(m).toMatchObject({ source: "ws2", mailbox: "hades-ws2" });
+    expect(m).toMatchObject({ source: "ws2", mailbox: "lab-ws2" });
     // the same again changes nothing
-    const again = await api.call("PUT", "/api/sources/ws2", { url: mailpit.url, mailbox: "hades-ws2" });
+    const again = await api.call("PUT", "/api/sources/ws2", { url: mailpit.url, mailbox: "lab-ws2" });
     expect(again.status).toBe(200);
     await server.sources.syncAll();
     expect(await api.count("source:ws2")).toBe(1);
@@ -295,7 +295,7 @@ describe("Mailpit sources added through /api/sources", () => {
     server = await startServer({ dataDir: dir });
     api = client(server);
     const s = await until(() => api.source("ws2"), (s) => s?.status?.state === "live");
-    expect(s).toMatchObject({ definedIn: "api", mailbox: "hades-ws2" });
+    expect(s).toMatchObject({ definedIn: "api", mailbox: "lab-ws2" });
     const since = new Date().toISOString();
     await mailpit.receive({ from: "a@northwind.test", to: "ws2@northwind.test", subject: "After", text: "x" });
     await api.wait("subject:after source:ws2", 3000, since);

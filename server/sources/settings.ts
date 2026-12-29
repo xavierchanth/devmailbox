@@ -14,7 +14,7 @@ export interface Route {
 export interface MailpitSettings {
   /** Names the source: what `source:` searches for and what /api/sources/{name} addresses. */
   name: string;
-  /** Mailpit's web address (with its --webroot, if any), e.g. http://hades:54324. */
+  /** Mailpit's web address (with its --webroot, if any), e.g. http://devbox:54324. */
   url: string;
   /** Where its mail goes. Default: the source's name. */
   mailbox: string;

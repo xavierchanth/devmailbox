@@ -64,7 +64,7 @@ Add a Mailpit in the config file, with `DEVMAILBOX_MAILPIT`, or at runtime:
 
 ```sh
 curl -X PUT http://localhost:7430/api/sources/ws1 -H 'content-type: application/json' \
-  -d '{"url": "http://localhost:54324", "mailbox": "hades-ws1"}'
+  -d '{"url": "http://localhost:54324", "mailbox": "lab-ws1"}'
 curl -X DELETE http://localhost:7430/api/sources/ws1     # stop; its mail stays
 ```
 

@@ -53,9 +53,9 @@ const MESSAGES: Record<string, Partial<NewMessage>> = {
   },
   unicode: { subject: "Ünïcode Ünterschrift", to: ["ÄRGER@northwind.test"], text: "straße" },
   mailpit: {
-    mailbox: "hades-ws1",
+    mailbox: "lab-ws1",
     provider: "mailpit",
-    source: "Hades-WS1",
+    source: "Lab-WS1",
     from: "Supabase Auth <noreply@mail.app.supabase.io>",
     to: ["ws1@northwind.test"],
     subject: "Reset your password",
@@ -88,10 +88,10 @@ const CASES: Array<[string, string[]]> = [
   ["provider:mailpit", ["mailpit"]],
   ["source:smtp", ["smtpBcc"]],
   ["source:resend", ["otp", "invite", "unicode"]], // the provider, when a message names no source
-  ["source:hades-ws1", ["mailpit"]], // exact, ignoring case
-  ["source:hades", []],
-  ["source:hades-ws1 source:smtp", ["smtpBcc", "mailpit"]],
-  ["source:hades-ws1 mailbox:slot3", []],
+  ["source:lab-ws1", ["mailpit"]], // exact, ignoring case
+  ["source:lab", []],
+  ["source:lab-ws1 source:smtp", ["smtpBcc", "mailpit"]],
+  ["source:lab-ws1 mailbox:slot3", []],
   ["has:attachment", ["smtpBcc"]],
   ["magic", ["invite"]], // bare words search the HTML-derived body
   ["123456", ["otp"]],
@@ -144,7 +144,7 @@ describe("query", () => {
   });
 
   test("formatQuery round-trips", () => {
-    const q = parseQuery('to:dev from:"Northwind Auth" source:hades-ws1 has:attachment word');
+    const q = parseQuery('to:dev from:"Northwind Auth" source:lab-ws1 has:attachment word');
     expect(parseQuery(formatQuery(q))).toEqual(q);
   });
 });

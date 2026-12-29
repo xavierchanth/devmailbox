@@ -29,7 +29,7 @@ describe("sources config", () => {
         sources: {
           smtp: { routes: [{ match: "to:@ops.test", mailbox: "ops" }] },
           mailpit: [
-            { name: "Hades-WS1", url: "http://hades:54324/", mailbox: "hades-ws1", pollSeconds: 10 },
+            { name: "Lab-WS1", url: "http://devbox:54324/", mailbox: "lab-ws1", pollSeconds: 10 },
             { name: "lab", url: "https://user:pw@mail.lab/mailpit", events: false, backfill: false },
           ],
           api: false,
@@ -40,7 +40,7 @@ describe("sources config", () => {
     expect(cfg.sources).toEqual({
       smtp: { routes: [{ match: "to:@ops.test", mailbox: "ops" }] },
       mailpit: [
-        { name: "hades-ws1", url: "http://hades:54324", mailbox: "hades-ws1", routes: [], backfill: true, events: true, pollSeconds: 10 },
+        { name: "lab-ws1", url: "http://devbox:54324", mailbox: "lab-ws1", routes: [], backfill: true, events: true, pollSeconds: 10 },
         { name: "lab", url: "https://user:pw@mail.lab/mailpit", mailbox: "lab", routes: [], backfill: false, events: false, pollSeconds: 5 },
       ],
       api: false,
@@ -50,12 +50,12 @@ describe("sources config", () => {
   test("DEVMAILBOX_MAILPIT as name=url pairs or JSON, replacing the file's list", () => {
     const f = file({ sources: { mailpit: [{ name: "fromfile", url: "http://x:8025" }] } });
     expect(
-      loadConfig(f, { DEVMAILBOX_MAILPIT: "ws1=http://hades:54324, ws2=http://hades:54334" }).sources.mailpit.map(
+      loadConfig(f, { DEVMAILBOX_MAILPIT: "ws1=http://devbox:54324, ws2=http://devbox:54334" }).sources.mailpit.map(
         (s) => [s.name, s.url, s.mailbox],
       ),
     ).toEqual([
-      ["ws1", "http://hades:54324", "ws1"],
-      ["ws2", "http://hades:54334", "ws2"],
+      ["ws1", "http://devbox:54324", "ws1"],
+      ["ws2", "http://devbox:54334", "ws2"],
     ]);
     expect(
       loadConfig(f, { DEVMAILBOX_MAILPIT: '[{"name":"a","url":"http://a:8025","mailbox":"box"}]' }).sources.mailpit[0],
