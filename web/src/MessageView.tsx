@@ -40,6 +40,13 @@ export function MessageView({ id }: { id: string }) {
     );
   if (!m) return <Pane>{null}</Pane>;
 
+  // mail copied from a Mailpit links back to it there
+  const { mailpitUrl, mailpitId } = m.providerData;
+  const inMailpit =
+    typeof mailpitUrl === "string" && /^https?:\/\//.test(mailpitUrl) && typeof mailpitId === "string"
+      ? `${mailpitUrl}/view/${encodeURIComponent(mailpitId)}`
+      : null;
+
   const people: Array<[string, string]> = [
     ["From", m.from],
     ["To", m.to.join(", ")],
@@ -63,8 +70,14 @@ export function MessageView({ id }: { id: string }) {
         <div className="min-w-0 flex-1">
           <h1 className="m-0 text-lg font-semibold tracking-tight break-words">{m.subject || "(no subject)"}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <Badge variant="outline">{m.mailbox}</Badge>
-            <Badge variant="outline">{m.provider}</Badge>
+            <Badge variant="outline" title={m.source === m.mailbox ? "mailbox and source" : "mailbox"}>
+              {m.mailbox}
+            </Badge>
+            {m.source !== m.mailbox && (
+              <Badge variant="outline" title={m.source === m.provider ? "source" : `source (${m.provider})`}>
+                {m.source}
+              </Badge>
+            )}
             {m.scheduledAt && <Badge variant="warning">scheduled for {fullTime(m.scheduledAt)}</Badge>}
             {typeof m.providerData.lastEvent === "string" && m.providerData.lastEvent !== "delivered" && (
               <Badge variant="outline">{m.providerData.lastEvent}</Badge>
@@ -72,6 +85,18 @@ export function MessageView({ id }: { id: string }) {
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          {inMailpit && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <a href={inMailpit} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "ghost", size: "icon-sm" })} aria-label="Open in Mailpit">
+                    <ExternalLink />
+                  </a>
+                }
+              />
+              <TooltipContent>Open in Mailpit ({m.source})</TooltipContent>
+            </Tooltip>
+          )}
           {m.hasRaw && (
             <Tooltip>
               <TooltipTrigger
@@ -205,6 +230,10 @@ export function MessageView({ id }: { id: string }) {
                 from {m.envelope.from ?? "(none)"} to {m.envelope.to.join(", ")}
               </Row>
             )}
+            <Row label="Source">
+              {m.source}
+              {m.source !== m.provider && <span className="text-muted-foreground"> ({m.provider})</span>}
+            </Row>
             <Row label="Size">{size(m.size)}</Row>
           </dl>
           <div className="mt-4 mb-2 text-xs text-muted-foreground">Provider data ({m.provider})</div>

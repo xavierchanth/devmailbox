@@ -1,8 +1,9 @@
-// Mailboxes: one per API key or SMTP username. Picking one filters the inbox (mailbox:<name>).
+// Mailboxes (one per API key, SMTP username or Mailpit source) and sources (the ways mail comes
+// in). Picking one filters the inbox: mailbox:<name>, source:<name>.
 
 import { Ellipsis, Inbox, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { api, type Mailbox } from "./api.ts";
+import { api, type Mailbox, type Source } from "./api.ts";
 import { Button } from "./components/ui/button.tsx";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./components/ui/dialog.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/menu.tsx";
@@ -13,11 +14,17 @@ export function Sidebar({
   active,
   onSelect,
   onCleared,
+  sources,
+  activeSource,
+  onSelectSource,
 }: {
   mailboxes: Mailbox[];
   active: string | null;
   onSelect: (name: string | null) => void;
   onCleared: () => void;
+  sources: Source[];
+  activeSource: string | null;
+  onSelectSource: (name: string | null) => void;
 }) {
   const [clearing, setClearing] = useState<Mailbox | null>(null);
   const total = mailboxes.reduce((n, m) => n + m.messages, 0);
@@ -52,6 +59,22 @@ export function Sidebar({
           }
         />
       ))}
+      {sources.length > 0 && (
+        <>
+          <div className="mt-4 mb-1 px-5 text-2xs font-medium tracking-wide text-muted-foreground uppercase">Sources</div>
+          {sources.map((s) => (
+            <Item
+              key={s.name}
+              label={s.name}
+              count={s.messages}
+              active={activeSource === s.name}
+              onClick={() => onSelectSource(activeSource === s.name ? null : s.name)}
+              title={describeSource(s)}
+              state={s.status.state}
+            />
+          ))}
+        </>
+      )}
       <Dialog open={!!clearing} onOpenChange={(open) => !open && setClearing(null)}>
         <DialogContent>
           <DialogHeader>
@@ -83,6 +106,41 @@ export function Sidebar({
   );
 }
 
+const STATE_TEXT: Record<Source["status"]["state"], string> = {
+  starting: "starting",
+  live: "live: following Mailpit's events",
+  polling: "polling",
+  error: "failing, retrying",
+  stopped: "stopped",
+  listening: "listening",
+  off: "off",
+};
+
+function describeSource(s: Source): string {
+  return [
+    `${s.name} (${s.kind}): ${STATE_TEXT[s.status.state]}`,
+    s.status.error,
+    s.url,
+    `Mailbox: ${s.mailboxRule}`,
+    ...s.routes.map((r) => `Route: ${r.match} → ${r.mailbox}`),
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** Color only for state: green when taking mail in, amber while polling or starting, red on errors. */
+function StateDot({ state }: { state: Source["status"]["state"] }) {
+  const color =
+    state === "live" || state === "listening"
+      ? "bg-success"
+      : state === "error"
+        ? "bg-destructive"
+        : state === "polling" || state === "starting"
+          ? "bg-warning-border"
+          : "bg-border";
+  return <span aria-label={STATE_TEXT[state]} className={cn("size-1.5 shrink-0 rounded-full", color)} />;
+}
+
 function Item({
   label,
   count,
@@ -90,6 +148,8 @@ function Item({
   onClick,
   icon,
   menu,
+  title,
+  state,
 }: {
   label: string;
   count: number;
@@ -97,6 +157,8 @@ function Item({
   onClick: () => void;
   icon?: boolean;
   menu?: React.ReactNode;
+  title?: string;
+  state?: Source["status"]["state"];
 }) {
   return (
     <div className={cn("group mx-2 flex items-center gap-1 rounded-md pr-1 hover:bg-accent", active && "bg-accent")}>
@@ -104,12 +166,14 @@ function Item({
         type="button"
         aria-current={active ? "true" : undefined}
         onClick={onClick}
+        title={title}
         className={cn(
           "flex min-w-0 flex-1 items-center gap-2 border-0 bg-transparent py-1.5 pl-3 text-left text-sm outline-none focus-visible:outline-2 focus-visible:outline-ring",
           active ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
         )}
       >
         {icon && <Inbox className="size-3.5 shrink-0" />}
+        {state && <StateDot state={state} />}
         <span className="truncate">{label}</span>
         <span className="ml-auto pl-2 text-xs text-muted-foreground tabular-nums">{count}</span>
       </button>

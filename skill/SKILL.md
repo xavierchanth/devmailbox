@@ -6,11 +6,13 @@ description: Read email sent by apps in a dev environment through devmailbox (MC
 # devmailbox
 
 devmailbox catches the email a dev environment sends: apps send through a Resend-compatible API
-(`RESEND_BASE_URL=<devmailbox>/resend`) or SMTP, and nothing is delivered for real. You read it
+(`RESEND_BASE_URL=<devmailbox>/resend`) or SMTP, and devmailbox can copy in the mail that lands in
+Mailpit instances too. Nothing is delivered for real. You read it
 through the MCP server at `<devmailbox>/mcp` (default `http://localhost:7430/mcp`), or `/api`.
 
 Mail is sorted into **mailboxes** by the sender's API key (`re_slot3` → `slot3`) or SMTP username,
-else `default`. You don't need the mailbox to find mail: search across all of them by recipient.
+else `default`; mail from a Mailpit source goes to that source's mailbox. `list_sources` shows
+where mail comes from and whether each source is working. You don't need the mailbox to find mail: search across all of them by recipient.
 
 ## Getting through an email step
 
@@ -27,7 +29,7 @@ you want to read it too.
 ## Search
 
 `query` works the same everywhere: `to:`, `from:`, `subject:`, `mailbox:`, `provider:`
-(`resend`, `smtp`), `has:attachment`, `after:`, `before:` and bare words. A complete address
+(`resend`, `smtp`, `mailpit`), `source:` (`resend`, `smtp` or a Mailpit source's name), `has:attachment`, `after:`, `before:` and bare words. A complete address
 (`to:dev@northwind.test`) matches only that address; fragments (`to:@northwind.test`, `subject:confirm`)
 match substrings. Repeating a key ORs, different keys AND: `to:dev@northwind.test subject:code`.
 
@@ -38,7 +40,8 @@ match substrings. Repeating a key ORs, different keys AND: `to:dev@northwind.tes
 - **Use a fresh address per run when you can** (`dev+<task>@northwind.test`), so earlier emails can't
   match, and pass `since` from `mark_time` anyway.
 - If no email arrives, check the app's logs and that it points at devmailbox
-  (`RESEND_BASE_URL`, SMTP host and port) before retrying. `list_messages` shows what did arrive.
+  (`RESEND_BASE_URL`, SMTP host and port) before retrying. If it sends to a Mailpit, check
+  `list_sources` for that Mailpit's state. `list_messages` shows what did arrive.
 - `extract_code` returns other `candidates` with context. If the best one looks wrong, read them
   (or `get_message`) instead of guessing.
 - Only `clear_mailbox` / `delete_message` mail you created.

@@ -55,6 +55,7 @@ test("without AUTH: lands in default, envelope kept", async () => {
   expect(m).toMatchObject({
     mailbox: "default",
     provider: "smtp",
+    source: "smtp",
     from: "Supabase Auth <noreply@mail.app.supabase.io>",
     to: ["dev@northwind.test"],
     subject: "Your Northwind code",

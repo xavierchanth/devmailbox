@@ -1,4 +1,5 @@
-// SQLite storage (bun:sqlite): messages, attachments, mailboxes and provider idempotency records.
+// SQLite storage (bun:sqlite): messages, attachments, mailboxes, provider idempotency records and
+// what sources need to remember (sources added through /api, the items each one has taken in).
 // Message order is the autoincrement `seq`; ids are UUIDs and double as pagination cursors.
 
 import { Database } from "bun:sqlite";
@@ -23,6 +24,7 @@ create table if not exists messages (
   id text not null unique,
   mailbox text not null,
   provider text not null,
+  source text not null,
   created_at text not null,
   from_addr text not null,
   to_addrs text not null,
@@ -44,6 +46,7 @@ create table if not exists messages (
   -- query.ts's fields, fold()ed
   search_mailbox text not null,
   search_provider text not null,
+  search_source text not null,
   search_from text not null,
   search_to text not null,
   search_from_addrs text not null,
@@ -76,6 +79,42 @@ create table if not exists idempotency (
   created_at text not null,
   primary key (scope, key)
 );
+-- items a pulling source (Mailpit) has taken in, by its own id, so nothing comes in twice; kept
+-- when the message is deleted here, dropped once the item is gone from the source
+create table if not exists source_items (
+  source text not null,
+  item_id text not null,
+  message_id text,
+  created_at text not null,
+  primary key (source, item_id)
+);
+create table if not exists source_state (
+  name text primary key,
+  synced_at text not null
+);
+-- sources added through /api (config file sources aren't stored)
+create table if not exists sources (
+  name text primary key,
+  kind text not null,
+  settings text not null,
+  created_at text not null,
+  updated_at text not null
+);
+`;
+
+/** Columns added since the first release, for databases created before them. */
+const MIGRATIONS: Array<{ column: string; sql: string[] }> = [
+  {
+    column: "source",
+    sql: [
+      "alter table messages add column source text not null default ''",
+      "alter table messages add column search_source text not null default ''",
+      "update messages set source = provider, search_source = search_provider",
+    ],
+  },
+];
+const INDEXES = `
+create index if not exists messages_source on messages (source, seq);
 `;
 
 interface Row {
@@ -83,6 +122,7 @@ interface Row {
   id: string;
   mailbox: string;
   provider: string;
+  source: string;
   created_at: string;
   from_addr: string;
   to_addrs: string;
@@ -113,7 +153,7 @@ interface AttachmentRow {
   url: string | null;
 }
 
-const SUMMARY_COLS = `seq, id, mailbox, provider, created_at, from_addr, to_addrs, cc_addrs,
+const SUMMARY_COLS = `seq, id, mailbox, provider, source, created_at, from_addr, to_addrs, cc_addrs,
   subject, snippet, attachment_count, scheduled_at`;
 const FULL_COLS = `${SUMMARY_COLS}, bcc_addrs, reply_to, envelope, html, text, headers,
   message_id, provider_data, raw is not null as has_raw, size`;
@@ -123,6 +163,7 @@ function toSummary(r: Row): MessageSummary {
     id: r.id,
     mailbox: r.mailbox,
     provider: r.provider,
+    source: r.source,
     createdAt: r.created_at,
     from: r.from_addr,
     to: JSON.parse(r.to_addrs),
@@ -153,6 +194,7 @@ export function searchable(m: NewMessage, createdAt: string): Searchable {
   return {
     mailbox: m.mailbox,
     provider: m.provider,
+    source: m.source ?? m.provider,
     from: from.join("\n"),
     recipients: recipients.join("\n"),
     fromAddresses: addressIndex(from),
@@ -162,6 +204,12 @@ export function searchable(m: NewMessage, createdAt: string): Searchable {
     attachments: m.attachments.length,
     createdAt,
   };
+}
+
+/** One item of a pulling source: a Mailpit message id, say. */
+export interface SourceItem {
+  source: string;
+  itemId: string;
 }
 
 export interface Page<T> {
@@ -190,13 +238,36 @@ export class Store {
     this.db.run("pragma foreign_keys = on");
     this.db.run("pragma busy_timeout = 5000");
     this.db.run(SCHEMA);
+    const columns = new Set(
+      (this.db.query("pragma table_info(messages)").all() as Array<{ name: string }>).map(
+        (c) => c.name,
+      ),
+    );
+    for (const m of MIGRATIONS)
+      if (!columns.has(m.column))
+        this.db.transaction(() => m.sql.forEach((q) => this.db.run(q)))();
+    this.db.run(INDEXES);
   }
 
   close() {
     this.db.close();
   }
 
-  insert(m: NewMessage, now = new Date()): { message: Message; searchable: Searchable } {
+  insert(m: NewMessage, now?: Date): { message: Message; searchable: Searchable };
+  insert(
+    m: NewMessage,
+    now: Date | undefined,
+    item: SourceItem,
+  ): { message: Message; searchable: Searchable } | null;
+  /**
+   * Store a message. With `item`, only if that source item hasn't been taken in before (null if it
+   * has); the item is recorded in the same transaction, so a message never comes in twice.
+   */
+  insert(
+    m: NewMessage,
+    now = new Date(),
+    item?: SourceItem,
+  ): { message: Message; searchable: Searchable } | null {
     const id = crypto.randomUUID();
     const createdAt = now.toISOString();
     const s = searchable(m, createdAt);
@@ -207,7 +278,17 @@ export class Store {
     const size =
       m.raw?.byteLength ??
       (m.html?.length ?? 0) + (m.text?.length ?? 0) + attachmentBytes;
-    this.db.transaction(() => {
+    const stored = this.db.transaction(() => {
+      if (
+        item &&
+        this.db
+          .query(
+            `insert into source_items (source, item_id, message_id, created_at) values (?, ?, ?, ?)
+             on conflict do nothing`,
+          )
+          .run(item.source, item.itemId, id, new Date().toISOString()).changes === 0
+      )
+        return false;
       this.db
         .query(
           "insert into mailboxes (name, created_at) values (?, ?) on conflict do nothing",
@@ -215,16 +296,18 @@ export class Store {
         .run(m.mailbox, createdAt);
       this.db
         .query(
-          `insert into messages (id, mailbox, provider, created_at, from_addr, to_addrs, cc_addrs,
-            bcc_addrs, reply_to, envelope, subject, html, text, headers, message_id, scheduled_at,
-            provider_data, raw, size, attachment_count, snippet, search_mailbox, search_provider,
-            search_from, search_to, search_from_addrs, search_to_addrs, search_subject, search_body)
-           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `insert into messages (id, mailbox, provider, source, created_at, from_addr, to_addrs,
+            cc_addrs, bcc_addrs, reply_to, envelope, subject, html, text, headers, message_id,
+            scheduled_at, provider_data, raw, size, attachment_count, snippet, search_mailbox,
+            search_provider, search_source, search_from, search_to, search_from_addrs,
+            search_to_addrs, search_subject, search_body)
+           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
           m.mailbox,
           m.provider,
+          s.source,
           createdAt,
           m.from,
           JSON.stringify(m.to),
@@ -245,6 +328,7 @@ export class Store {
           snippet(s.body),
           fold(s.mailbox),
           fold(s.provider),
+          fold(s.source),
           fold(s.from),
           fold(s.recipients),
           fold(s.fromAddresses),
@@ -270,8 +354,9 @@ export class Store {
           a.url,
         ),
       );
+      return true;
     })();
-    return { message: this.get(id)!, searchable: s };
+    return stored ? { message: this.get(id)!, searchable: s } : null;
   }
 
   private row(id: string): Row | null {
@@ -556,6 +641,106 @@ export class Store {
           "update messages set provider_data = ?, scheduled_at = ? where id = ?",
         )
         .run(JSON.stringify(data), scheduledAt, id);
+  }
+
+  // ---------- sources ----------
+
+  /** How many messages came from each source. */
+  sourceCounts(): Map<string, number> {
+    const rows = this.db
+      .query("select source, count(*) as n from messages group by source")
+      .all() as Array<{ source: string; n: number }>;
+    return new Map(rows.map((r) => [r.source, r.n]));
+  }
+
+  /** The item ids a source has taken in. */
+  sourceItems(source: string): Set<string> {
+    const rows = this.db
+      .query("select item_id from source_items where source = ?")
+      .all(source) as Array<{ item_id: string }>;
+    return new Set(rows.map((r) => r.item_id));
+  }
+
+  hasSourceItem(source: string, itemId: string): boolean {
+    return !!this.db
+      .query("select 1 from source_items where source = ? and item_id = ?")
+      .get(source, itemId);
+  }
+
+  /** Record items as taken in without storing them (skipped, e.g. no backfill). */
+  skipSourceItems(source: string, itemIds: string[]) {
+    const q = this.db.query(
+      `insert into source_items (source, item_id, message_id, created_at) values (?, ?, null, ?)
+       on conflict do nothing`,
+    );
+    const now = new Date().toISOString();
+    this.db.transaction(() => itemIds.forEach((id) => q.run(source, id, now)))();
+  }
+
+  /** Forget items gone from the source: all of them, or those not in `keep`. */
+  forgetSourceItems(source: string, keep?: Set<string>): number {
+    if (!keep)
+      return this.db.query("delete from source_items where source = ?").run(source).changes;
+    const gone = [...this.sourceItems(source)].filter((id) => !keep.has(id));
+    const q = this.db.query("delete from source_items where source = ? and item_id = ?");
+    this.db.transaction(() => gone.forEach((id) => q.run(source, id)))();
+    return gone.length;
+  }
+
+  /** When a source last finished a sync, or null if it never has. */
+  sourceSyncedAt(name: string): string | null {
+    const r = this.db.query("select synced_at from source_state where name = ?").get(name) as
+      | { synced_at: string }
+      | null;
+    return r?.synced_at ?? null;
+  }
+
+  setSourceSynced(name: string, at = new Date()) {
+    this.db
+      .query(
+        `insert into source_state (name, synced_at) values (?, ?)
+         on conflict (name) do update set synced_at = excluded.synced_at`,
+      )
+      .run(name, at.toISOString());
+  }
+
+  /** Forget everything a source remembered (its messages stay). */
+  forgetSource(name: string) {
+    this.db.transaction(() => {
+      this.db.query("delete from source_items where source = ?").run(name);
+      this.db.query("delete from source_state where name = ?").run(name);
+    })();
+  }
+
+  /** Sources added through /api. */
+  storedSources(): Array<{ name: string; kind: string; settings: unknown; createdAt: string }> {
+    return (
+      this.db.query("select name, kind, settings, created_at from sources order by created_at").all() as Array<{
+        name: string;
+        kind: string;
+        settings: string;
+        created_at: string;
+      }>
+    ).map((r) => ({
+      name: r.name,
+      kind: r.kind,
+      settings: JSON.parse(r.settings),
+      createdAt: r.created_at,
+    }));
+  }
+
+  putStoredSource(name: string, kind: string, settings: unknown, now = new Date()) {
+    this.db
+      .query(
+        `insert into sources (name, kind, settings, created_at, updated_at) values (?, ?, ?, ?, ?)
+         on conflict (name) do update set kind = excluded.kind, settings = excluded.settings,
+           updated_at = excluded.updated_at`,
+      )
+      .run(name, kind, JSON.stringify(settings), now.toISOString(), now.toISOString());
+  }
+
+  deleteStoredSource(name: string): boolean {
+    return this.db.query("delete from sources where name = ?").run(name).changes > 0;
   }
 
   idempotencyGet(

@@ -12,6 +12,8 @@ import { Mail } from "./mail.ts";
 import { handleMcp } from "./mcp.ts";
 import { PROVIDERS, RESERVED, type Provider } from "./providers/index.ts";
 import { startSmtp, type SmtpSink } from "./smtp.ts";
+import { Sources } from "./sources/index.ts";
+import { compileRoutes } from "./sources/settings.ts";
 import { Store } from "./store.ts";
 
 /**
@@ -50,6 +52,7 @@ export interface AppOptions {
 
 export function createApp(
   mail: Mail,
+  sources: Sources,
   smtpPort: () => number | null,
   opts: AppOptions = {},
 ): Hono {
@@ -70,9 +73,10 @@ export function createApp(
         [...providers].map(([name, p]) => [name, p.describe(base)]),
       ),
       smtp: port === null ? null : { host: new URL(base).hostname, port, auth: "optional, LOGIN; the username picks the mailbox" },
+      sources: `${base}/api/sources`,
     };
   };
-  const api = createApi(mail, info);
+  const api = createApi(mail, sources, info);
 
   const app = new Hono();
   const first = (c: Context) => new URL(c.req.url).pathname.split("/")[1] ?? "";
@@ -100,7 +104,7 @@ export function createApp(
     await next();
   });
 
-  app.all("/mcp", (c) => handleMcp(mail, c.req.raw));
+  app.all("/mcp", (c) => handleMcp(mail, sources, c.req.raw));
   app.all("/mcp/*", (c) =>
     c.json({ error: { code: "not_found", message: "MCP is served at /mcp" } }, 404),
   );
@@ -127,6 +131,7 @@ export function createApp(
 
 export interface Running {
   mail: Mail;
+  sources: Sources;
   url: string;
   port: number;
   smtpPort: number | null;
@@ -146,7 +151,8 @@ export async function start(cfg: Config, opts: AppOptions = {}): Promise<Running
     throw new Error("a provider name collides with a reserved path");
   const mail = new Mail(cfg, new Store(cfg.dataDir));
   let smtp: SmtpSink | null = null;
-  const app = createApp(mail, () => smtp?.port ?? null, opts);
+  const sources = new Sources(mail, cfg, () => smtp?.port ?? null);
+  const app = createApp(mail, sources, () => smtp?.port ?? null, opts);
   const http = Bun.serve({
     hostname: cfg.host,
     port: cfg.port,
@@ -156,21 +162,28 @@ export async function start(cfg: Config, opts: AppOptions = {}): Promise<Running
   });
   try {
     if (cfg.smtpPort !== null)
-      smtp = await startSmtp(mail, { host: cfg.host, port: cfg.smtpPort });
+      smtp = await startSmtp(mail, {
+        host: cfg.host,
+        port: cfg.smtpPort,
+        routes: compileRoutes(cfg.sources.smtp.routes),
+      });
   } catch (e) {
     void http.stop(true);
     throw e;
   }
+  sources.start();
   const sweep = setInterval(() => mail.applyRetention(), 10 * 60_000);
   sweep.unref?.();
   const host = cfg.host.includes(":") ? `[${cfg.host}]` : cfg.host;
   return {
     mail,
+    sources,
     url: `http://${host === "0.0.0.0" || host === "[::]" ? "127.0.0.1" : host}:${http.port}`,
     port: http.port!,
     smtpPort: smtp?.port ?? null,
     async stop() {
       clearInterval(sweep);
+      await sources.stop();
       await smtp?.close();
       await http.stop(true);
       mail.store.close();

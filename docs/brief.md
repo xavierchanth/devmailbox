@@ -112,3 +112,22 @@ Made while planning the build (2026-11-12). Where these differ from the sections
 - **Similar projects exist** (Groundmail's groundhog, vercel-labs/emulate, Dev-Remail); what
   devmailbox adds is per-workspace mailboxes on one server, spec-checked Resend coverage, SMTP,
   and wait/extract MCP tools together.
+
+### Sources (2026-12-29)
+
+- **Mail comes from sources**: the SMTP sink, the provider APIs and any number of **Mailpit
+  instances** devmailbox pulls from, so one devmailbox can hold every workspace's mail, including
+  mail that lands in Mailpits it doesn't receive directly. Every message records its `source`
+  (`source:` in queries); `provider` stays the kind of way in (`mailpit` for pulled mail).
+- **Mailpit: event stream plus reconcile.** Follow `/api/events` (websocket) for latency, and
+  reconcile against `GET /api/v1/messages` on every (re)connect, every minute while live and every
+  `pollSeconds` while the stream is down, so restarts lose nothing. Messages are fetched as raw
+  source and parsed like SMTP mail. Mailpit ids are recorded in the message's transaction: no
+  duplicates, and mail deleted in devmailbox stays deleted. Deletes in Mailpit are not mirrored:
+  devmailbox is the archive, and a Mailpit on a temporary database loses everything on restart.
+- **Sources at runtime.** `PUT/DELETE /api/sources/{name}` adds and removes Mailpit sources
+  (stored, so they survive restarts), so a dev environment controller can register each
+  workspace's Mailpit. This is the one outbound connection devmailbox makes; `sources.api: false`
+  limits it to the config file.
+- **Routes** (`{match: <query>, mailbox}`) let the SMTP sink and Mailpit sources send mail to other
+  mailboxes. Not for Resend, whose reads are scoped to the key's mailbox.

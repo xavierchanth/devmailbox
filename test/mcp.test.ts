@@ -50,6 +50,7 @@ test("lists the tools", async () => {
     "get_message",
     "list_mailboxes",
     "list_messages",
+    "list_sources",
     "mark_time",
     "wait_for_message",
   ]);

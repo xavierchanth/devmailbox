@@ -5,5 +5,12 @@
   "dataDir": "~/.local/state/devmailbox",
   "allowedHosts": [],
   "baseUrl": null,
-  "retention": { "maxMessagesPerMailbox": 500, "maxAgeHours": 72 }
+  "retention": { "maxMessagesPerMailbox": 500, "maxAgeHours": 72 },
+  "sources": {
+    "smtp": { "routes": [] },
+    "mailpit": [
+      { "name": "supabase", "url": "http://localhost:54324", "mailbox": "supabase" }
+    ],
+    "api": true
+  }
 }

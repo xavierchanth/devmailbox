@@ -3,6 +3,15 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import {
+  mailpitFromEnv,
+  mailpitSettings,
+  routes,
+  SettingsError,
+  unique,
+  type MailpitSettings,
+  type Route,
+} from "./sources/settings.ts";
 
 export interface Config {
   /** Listen address. Loopback by default: mail holds live sign-in links. */
@@ -26,6 +35,14 @@ export interface Config {
     /** Messages older than this are deleted. 0 disables. */
     maxAgeHours: number;
   };
+  /** Ways in besides the provider APIs: routes for the SMTP sink, and Mailpit instances to pull from. */
+  sources: {
+    smtp: { routes: Route[] };
+    /** Mailpit instances whose mail devmailbox copies in. */
+    mailpit: MailpitSettings[];
+    /** Whether Mailpit sources can be added and removed through /api/sources. */
+    api: boolean;
+  };
 }
 
 export const DEFAULTS: Config = {
@@ -39,6 +56,7 @@ export const DEFAULTS: Config = {
   allowedHosts: [],
   baseUrl: null,
   retention: { maxMessagesPerMailbox: 500, maxAgeHours: 72 },
+  sources: { smtp: { routes: [] }, mailpit: [], api: true },
 };
 
 export function configPath(): string {
@@ -72,9 +90,8 @@ export function loadConfig(
   file = configPath(),
   env: Record<string, string | undefined> = process.env,
 ): Config {
-  const raw: Partial<Config> = existsSync(file)
-    ? JSON.parse(readFileSync(file, "utf8"))
-    : {};
+  const raw: Partial<Omit<Config, "sources">> & { sources?: Record<string, unknown> } =
+    existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
   const smtp = env.DEVMAILBOX_SMTP_PORT;
   return {
     host: env.DEVMAILBOX_HOST ?? raw.host ?? DEFAULTS.host,
@@ -102,5 +119,30 @@ export function loadConfig(
         raw.retention?.maxAgeHours ??
         DEFAULTS.retention.maxAgeHours,
     },
+    sources: sources(raw.sources, env),
+  };
+}
+
+function sources(
+  raw: Record<string, unknown> | undefined,
+  env: Record<string, string | undefined>,
+): Config["sources"] {
+  const where = (k: string) => `config sources.${k}`;
+  const smtp = (raw?.smtp ?? {}) as Record<string, unknown>;
+  const mailpit = raw?.mailpit ?? [];
+  if (!Array.isArray(mailpit)) throw new SettingsError(`${where("mailpit")}: expected a list`);
+  const api = env.DEVMAILBOX_SOURCES_API;
+  return {
+    smtp: { routes: routes(smtp.routes, where("smtp")) },
+    mailpit:
+      env.DEVMAILBOX_MAILPIT !== undefined
+        ? mailpitFromEnv(env.DEVMAILBOX_MAILPIT)
+        : unique(mailpit.map((s, i) => mailpitSettings(s, `${where("mailpit")}[${i}]`))),
+    api:
+      api !== undefined && api !== ""
+        ? !/^(off|false|0|no)$/i.test(api)
+        : typeof raw?.api === "boolean"
+          ? raw.api
+          : DEFAULTS.sources.api,
   };
 }

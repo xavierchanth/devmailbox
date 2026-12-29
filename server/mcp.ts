@@ -8,6 +8,7 @@ import { extracted, VERSION } from "./api.ts";
 import { BadRequest, MAX_WAIT_MS, type Mail } from "./mail.ts";
 import type { Message } from "./message.ts";
 import { parseQuery, QueryError } from "./query.ts";
+import type { Sources } from "./sources/index.ts";
 
 type ToolResult = {
   content: Array<{ type: "text"; text: string }>;
@@ -39,7 +40,7 @@ const query = z
   .string()
   .optional()
   .describe(
-    'Search across every mailbox: to:, from:, subject:, mailbox:, provider:, has:attachment, after:, before: and bare words. Usually to:<the address you signed up with>, e.g. "to:dev@northwind.test subject:confirm".',
+    'Search across every mailbox: to:, from:, subject:, mailbox:, provider:, source:, has:attachment, after:, before: and bare words. Usually to:<the address you signed up with>, e.g. "to:dev@northwind.test subject:confirm".',
   );
 const since = z
   .string()
@@ -62,6 +63,7 @@ function forAgent(m: Message, html = false) {
     id: m.id,
     mailbox: m.mailbox,
     provider: m.provider,
+    source: m.source,
     createdAt: m.createdAt,
     from: m.from,
     to: m.to,
@@ -79,7 +81,7 @@ function forAgent(m: Message, html = false) {
   };
 }
 
-export function buildMcpServer(mail: Mail): McpServer {
+export function buildMcpServer(mail: Mail, sources: Sources): McpServer {
   const server = new McpServer({ name: "devmailbox", version: VERSION });
   const { store } = mail;
 
@@ -111,9 +113,30 @@ export function buildMcpServer(mail: Mail): McpServer {
     "list_mailboxes",
     {
       description:
-        "Mailboxes with message counts. A mailbox is picked by the sender's API key (re_slot3 → slot3) or SMTP username; otherwise mail lands in default.",
+        "Mailboxes with message counts. A mailbox is picked by the sender's API key (re_slot3 → slot3) or SMTP username, or is the mailbox of the Mailpit source the mail came from; otherwise mail lands in default.",
     },
     () => guard(() => store.mailboxes()),
+  );
+
+  server.registerTool(
+    "list_sources",
+    {
+      description:
+        "Where mail comes from: the SMTP sink, the Resend API and any Mailpit instances devmailbox pulls from, each with the mailbox its mail goes to and its state. Search one with source:<name>.",
+    },
+    () =>
+      guard(() =>
+        sources.list().map((s) => ({
+          name: s.name,
+          kind: s.kind,
+          mailbox: s.mailbox ?? s.mailboxRule,
+          routes: s.routes,
+          url: s.url,
+          state: s.status.state,
+          error: s.status.error,
+          messages: s.messages,
+        })),
+      ),
   );
 
   server.registerTool(
@@ -235,8 +258,12 @@ export function buildMcpServer(mail: Mail): McpServer {
   return server;
 }
 
-export async function handleMcp(mail: Mail, request: Request): Promise<Response> {
-  const server = buildMcpServer(mail);
+export async function handleMcp(
+  mail: Mail,
+  sources: Sources,
+  request: Request,
+): Promise<Response> {
+  const server = buildMcpServer(mail, sources);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,

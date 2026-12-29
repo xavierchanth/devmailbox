@@ -4,12 +4,14 @@
 import type { Config } from "./config.ts";
 import type { Message, MessageSummary, NewMessage } from "./message.ts";
 import { matches, type Query, type Searchable } from "./query.ts";
-import type { Page, Store } from "./store.ts";
+import type { Page, SourceItem, Store } from "./store.ts";
 
 export type MailEvent =
   | { type: "message.created"; message: MessageSummary; searchable: Searchable }
   | { type: "message.deleted"; id: string; mailbox: string }
-  | { type: "mailbox.deleted"; mailbox: string };
+  | { type: "mailbox.deleted"; mailbox: string }
+  /** A source was added, removed, or its state changed (connected, failing…). */
+  | { type: "source.changed"; source: string };
 
 export class BadRequest extends Error {}
 
@@ -44,8 +46,24 @@ export class Mail {
     }
   }
 
+  notifySource(source: string) {
+    this.emit({ type: "source.changed", source });
+  }
+
   ingest(m: NewMessage): Message {
-    const { message, searchable } = this.store.insert(m);
+    return this.ingestItem(m)!;
+  }
+
+  /**
+   * Store a message from a pulling source. With `item`, a source item that was taken in before is
+   * skipped (null), even if its message has since been deleted here. `createdAt` defaults to now.
+   */
+  ingestItem(m: NewMessage, opts: { item?: SourceItem; createdAt?: Date } = {}): Message | null {
+    const stored = opts.item
+      ? this.store.insert(m, opts.createdAt, opts.item)
+      : this.store.insert(m, opts.createdAt);
+    if (!stored) return null;
+    const { message, searchable } = stored;
     this.emit({ type: "message.created", message, searchable });
     this.applyRetention(m.mailbox);
     return message;
@@ -151,8 +169,8 @@ export class ProviderScope {
     private mail: Mail,
   ) {}
 
-  ingest(m: Omit<NewMessage, "provider">): Message {
-    return this.mail.ingest({ ...m, provider: this.name });
+  ingest(m: Omit<NewMessage, "provider" | "source">): Message {
+    return this.mail.ingest({ ...m, provider: this.name, source: this.name });
   }
 
   get(mailbox: string, id: string): Message | null {

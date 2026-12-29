@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DEFAULTS } from "./config.ts";
 import { Mail } from "./mail.ts";
 import type { NewMessage } from "./message.ts";
@@ -49,23 +52,32 @@ const MESSAGES: Record<string, Partial<NewMessage>> = {
     ],
   },
   unicode: { subject: "Ünïcode Ünterschrift", to: ["ÄRGER@northwind.test"], text: "straße" },
+  mailpit: {
+    mailbox: "lab-ws1",
+    provider: "mailpit",
+    source: "Lab-WS1",
+    from: "Supabase Auth <noreply@mail.app.supabase.io>",
+    to: ["ws1@northwind.test"],
+    subject: "Reset your password",
+    text: "Follow this link",
+  },
 };
 
 // [query, names of the messages it should match]
 const CASES: Array<[string, string[]]> = [
-  ["", ["otp", "invite", "smtpBcc", "unicode"]],
+  ["", ["otp", "invite", "smtpBcc", "unicode", "mailpit"]],
   ["to:dev@northwind.test", ["otp"]],
   ["to:one@northwind.test", []], // a complete address is exact: not seed01's "Seed One <…>" name
   ["to:seed01@northwind.test", ["invite"]], // found inside "Name <address>"
   ["to:ev@northwind.test", []], // never a suffix of dev@northwind.test
   ["to:seed01@northwind", ["invite"]], // fragments (no dotted domain) are substrings
   ["to:ev@", ["otp"]],
-  ["to:@northwind.test", ["otp", "invite", "smtpBcc", "unicode"]],
+  ["to:@northwind.test", ["otp", "invite", "smtpBcc", "unicode", "mailpit"]],
   ["to:DEV@NORTHWIND.TEST", ["otp"]],
   ["to:ops@northwind", ["invite"]], // cc counts as a recipient
   ["to:hidden", ["smtpBcc"]], // the SMTP envelope too
   ["to:seed01 to:dev", ["otp", "invite"]], // same key twice: OR
-  ["from:supabase", ["invite"]],
+  ["from:supabase", ["invite", "mailpit"]],
   ["from:bounce@y.test", ["smtpBcc"]], // envelope sender
   ["from:northwind to:dev", ["otp"]], // different keys: AND
   ['subject:"been invited"', ["invite"]],
@@ -73,6 +85,13 @@ const CASES: Array<[string, string[]]> = [
   ["mailbox:SLOT3", ["invite", "smtpBcc"]],
   ["mailbox:slot", []], // mailbox is exact
   ["provider:smtp", ["smtpBcc"]],
+  ["provider:mailpit", ["mailpit"]],
+  ["source:smtp", ["smtpBcc"]],
+  ["source:resend", ["otp", "invite", "unicode"]], // the provider, when a message names no source
+  ["source:lab-ws1", ["mailpit"]], // exact, ignoring case
+  ["source:lab", []],
+  ["source:lab-ws1 source:smtp", ["smtpBcc", "mailpit"]],
+  ["source:lab-ws1 mailbox:slot3", []],
   ["has:attachment", ["smtpBcc"]],
   ["magic", ["invite"]], // bare words search the HTML-derived body
   ["123456", ["otp"]],
@@ -125,7 +144,7 @@ describe("query", () => {
   });
 
   test("formatQuery round-trips", () => {
-    const q = parseQuery('to:dev from:"Northwind Auth" has:attachment word');
+    const q = parseQuery('to:dev from:"Northwind Auth" source:lab-ws1 has:attachment word');
     expect(parseQuery(formatQuery(q))).toEqual(q);
   });
 });
@@ -146,5 +165,26 @@ describe("retention", () => {
     expect(deleted).toContain(a.id);
     expect(store.get(b.id)).not.toBeNull();
     expect(store.get(other.id)).not.toBeNull();
+  });
+});
+
+describe("migration", () => {
+  test("a database from before sources gets each message's source from its provider", () => {
+    const dir = mkdtempSync(join(tmpdir(), "devmailbox-migrate-"));
+    try {
+      let store = new Store(dir);
+      const { message } = store.insert({ ...base, provider: "smtp" });
+      // back to the 0.1 schema
+      store.db.run("drop index messages_source");
+      store.db.run("alter table messages drop column source");
+      store.db.run("alter table messages drop column search_source");
+      store.close();
+      store = new Store(dir);
+      expect(store.get(message.id)!.source).toBe("smtp");
+      expect(store.search(parseQuery("source:smtp"), { limit: 10 }).data.map((m) => m.id)).toEqual([message.id]);
+      store.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

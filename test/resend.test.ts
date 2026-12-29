@@ -88,7 +88,7 @@ describe("POST /emails", () => {
   test("lands in the mailbox the key names, visible in /api", async () => {
     const { data } = await sdk("re_mailbox-a").emails.send(email);
     const m = await (await fetch(`${base}/api/messages/${data!.id}`)).json();
-    expect(m).toMatchObject({ mailbox: "mailbox-a", provider: "resend" });
+    expect(m).toMatchObject({ mailbox: "mailbox-a", provider: "resend", source: "resend" });
   });
 
   test("no Authorization header at all goes to default", async () => {

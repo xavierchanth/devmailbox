@@ -58,8 +58,14 @@ export function MessageList({
               {m.snippet ? ` · ${m.snippet}` : ""}
             </span>
             <span className="mt-1 flex flex-wrap items-center gap-1">
-              <Badge variant="outline">{m.mailbox}</Badge>
-              {m.provider !== "resend" && <Badge variant="outline">{m.provider}</Badge>}
+              <Badge variant="outline" title={m.source === m.mailbox ? "mailbox and source" : "mailbox"}>
+                {m.mailbox}
+              </Badge>
+              {m.source !== "resend" && m.source !== m.mailbox && (
+                <Badge variant="outline" title="source">
+                  {m.source}
+                </Badge>
+              )}
               {m.scheduledAt && (
                 <Badge variant="warning">
                   <CalendarClock />
