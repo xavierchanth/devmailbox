@@ -10,7 +10,7 @@ import type { Message } from "./message.ts";
 import { matches, parseQuery, QueryError, type Query } from "./query.ts";
 import { SourceError, type Sources } from "./sources/index.ts";
 
-export const VERSION = "0.1.1";
+export const VERSION = "0.2.0";
 
 // ---------- schemas ----------
 
