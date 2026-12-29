@@ -1,65 +1,34 @@
 // The SMTP sink: accepts any message, AUTH LOGIN optional (any credentials; the username picks
-// the mailbox), no TLS, no relaying. Stands in for Mailpit/Inbucket, e.g. for Supabase Auth.
+// the mailbox, unless a route says otherwise), no TLS, no relaying. Stands in for
+// Mailpit/Inbucket, e.g. for Supabase Auth.
 
-import PostalMime, { type Address, type Email } from "postal-mime";
 import { SMTPServer } from "smtp-server";
 import type { Mail } from "./mail.ts";
 import { mailboxFromCredential, type NewMessage } from "./message.ts";
+import { parseMime, type ParsedMessage } from "./mime.ts";
+import { route, type CompiledRoutes } from "./sources/settings.ts";
 
 const MAX_SIZE = 50 * 1024 * 1024;
 
-function flatten(list: Address[] | undefined): string[] {
-  return (list ?? []).flatMap((a) =>
-    "group" in a && a.group ? flatten(a.group) : [format(a)],
-  );
-}
-
-function format(a: Address): string {
-  const address = "address" in a ? (a.address ?? "") : "";
-  return a.name ? `${a.name} <${address}>` : address;
-}
-
 export function toNewMessage(
-  parsed: Email,
-  raw: Uint8Array,
+  parsed: ParsedMessage,
   session: { user?: string; envelope: { from: string | null; to: string[] }; remote?: string; helo?: string },
+  routes: CompiledRoutes = [],
 ): NewMessage {
-  return {
+  const m: NewMessage = {
+    ...parsed,
     mailbox: mailboxFromCredential(session.user),
     provider: "smtp",
-    from: parsed.from ? format(parsed.from) : (session.envelope.from ?? ""),
-    to: flatten(parsed.to),
-    cc: flatten(parsed.cc),
-    bcc: flatten(parsed.bcc),
-    replyTo: flatten(parsed.replyTo),
+    source: "smtp",
+    from: parsed.from || (session.envelope.from ?? ""),
     envelope: session.envelope,
-    subject: parsed.subject ?? "",
-    html: parsed.html ?? null,
-    text: parsed.text ?? null,
-    headers: parsed.headers.map((h) => ({
-      name: (h as { originalKey?: string }).originalKey ?? h.key,
-      value: h.value,
-    })),
-    messageId: parsed.messageId ?? null,
-    scheduledAt: null,
-    attachments: parsed.attachments.map((a) => ({
-      filename: a.filename ?? null,
-      contentType: a.mimeType ?? null,
-      contentId: a.contentId?.replace(/^<|>$/g, "") ?? null,
-      disposition: a.disposition === "inline" ? "inline" : "attachment",
-      content:
-        typeof a.content === "string"
-          ? new TextEncoder().encode(a.content)
-          : new Uint8Array(a.content),
-      url: null,
-    })),
-    raw,
     providerData: {
       authenticated: !!session.user,
       helo: session.helo ?? null,
       remoteAddress: session.remote ?? null,
     },
   };
+  return { ...m, mailbox: route(routes, m) };
 }
 
 export interface SmtpSink {
@@ -69,7 +38,7 @@ export interface SmtpSink {
 
 export function startSmtp(
   mail: Mail,
-  opts: { host: string; port: number },
+  opts: { host: string; port: number; routes?: CompiledRoutes },
 ): Promise<SmtpSink> {
   const server = new SMTPServer({
     name: "devmailbox",
@@ -97,10 +66,10 @@ export function startSmtp(
         }
         try {
           const raw = new Uint8Array(Buffer.concat(chunks));
-          const parsed = await PostalMime.parse(raw);
+          const parsed = await parseMime(raw);
           const from = session.envelope.mailFrom;
           mail.ingest(
-            toNewMessage(parsed, raw, {
+            toNewMessage(parsed, {
               user: typeof session.user === "string" ? session.user : undefined,
               envelope: {
                 from: from ? from.address : null,
@@ -108,7 +77,7 @@ export function startSmtp(
               },
               remote: session.remoteAddress,
               helo: session.hostNameAppearsAs,
-            }),
+            }, opts.routes),
           );
           cb();
         } catch (e) {

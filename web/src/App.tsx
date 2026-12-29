@@ -4,7 +4,7 @@
 import { Search, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatQuery, parseQuery, type Query } from "../../server/query.ts";
-import { api, ApiError, useMailEvents, type Info, type Mailbox, type MessageSummary } from "./api.ts";
+import { api, ApiError, useMailEvents, type Info, type Mailbox, type MessageSummary, type Source } from "./api.ts";
 import { Badge } from "./components/ui/badge.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
@@ -37,6 +37,14 @@ export function withMailbox(q: string, mailbox: string | null): string {
   return formatQuery(p);
 }
 
+/** The query with its source: terms replaced (null: every source). */
+export function withSource(q: string, source: string | null): string {
+  const p = parsed(q);
+  if (!p) return source ? `source:${source}` : "";
+  p.source = source ? [source] : [];
+  return formatQuery(p);
+}
+
 export function App() {
   const route = useRoute();
   useEffect(() => registerWebMcp(), []);
@@ -60,6 +68,7 @@ function Inbox({ q, selected }: { q: string; selected: string | null }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [mailboxes, setMailboxes] = useState<Mailbox[]>([]);
+  const [sources, setSources] = useState<Source[]>([]);
   const [info, setInfo] = useState<Info | null>(null);
   const [appearance, setAppearance] = useState<Appearance>(readAppearance);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -75,6 +84,7 @@ function Inbox({ q, selected }: { q: string; selected: string | null }) {
 
   const loadMailboxes = useCallback(() => {
     api.mailboxes().then(setMailboxes, () => {});
+    api.sources().then(setSources, () => {});
   }, []);
   useEffect(() => {
     loadMailboxes();
@@ -113,14 +123,15 @@ function Inbox({ q, selected }: { q: string; selected: string | null }) {
     });
   };
 
-  // live updates; mailbox counts refresh at most twice a second
+  // live updates; the sidebar refreshes at most twice a second
   const countsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connection = useMailEvents(error ? "" : q, (e) => {
     if (error) return;
     if (e.type === "message.created")
       setMessages((list) => (list.some((m) => m.id === e.message.id) ? list : [e.message, ...list]));
     else if (e.type === "message.deleted") setMessages((list) => list.filter((m) => m.id !== e.id));
-    else setMessages((list) => list.filter((m) => m.mailbox !== e.mailbox));
+    else if (e.type === "mailbox.deleted") setMessages((list) => list.filter((m) => m.mailbox !== e.mailbox));
+    // every event can change the sidebar: counts, or a source's state
     countsTimer.current ??= setTimeout(() => {
       countsTimer.current = null;
       loadMailboxes();
@@ -142,6 +153,7 @@ function Inbox({ q, selected }: { q: string; selected: string | null }) {
 
   const query = useMemo(() => parsed(q), [q]);
   const activeMailbox = query?.mailbox.length === 1 ? query.mailbox[0]! : null;
+  const activeSource = query?.source.length === 1 ? query.source[0]!.toLowerCase() : null;
   const empty = !loading && !error && !messages.length;
   const noMailAtAll = empty && !q && !mailboxes.some((m) => m.messages > 0);
 
@@ -157,7 +169,7 @@ function Inbox({ q, selected }: { q: string; selected: string | null }) {
             ref={searchRef}
             type="search"
             aria-label="Search mail"
-            placeholder="Search: to:dev@example.test from: subject: mailbox: has:attachment"
+            placeholder="Search: to:dev@example.test from: subject: mailbox: source: has:attachment"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="h-8 pr-8 pl-8 text-sm [&::-webkit-search-cancel-button]:hidden"
@@ -202,6 +214,9 @@ function Inbox({ q, selected }: { q: string; selected: string | null }) {
           active={activeMailbox}
           onSelect={(name) => writeRoute({ q: withMailbox(q, name), m: null })}
           onCleared={loadMailboxes}
+          sources={sources}
+          activeSource={activeSource}
+          onSelectSource={(name) => writeRoute({ q: withSource(q, name), m: null })}
         />
         <section
           aria-label="Messages"

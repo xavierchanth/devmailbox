@@ -13,6 +13,25 @@ export interface Mailbox {
   lastMessageAt: string | null;
 }
 
+/** A way mail comes in (GET /api/sources). */
+export interface Source {
+  name: string;
+  kind: string;
+  definedIn: "builtin" | "config" | "api";
+  mailbox: string | null;
+  mailboxRule: string;
+  routes: Array<{ match: string; mailbox: string }>;
+  url: string | null;
+  settings: { backfill: boolean; events: boolean; pollSeconds: number } | null;
+  status: {
+    state: "starting" | "live" | "polling" | "error" | "stopped" | "listening" | "off";
+    error: string | null;
+    lastSyncAt: string | null;
+    version: string | null;
+  };
+  messages: number;
+}
+
 export interface Page {
   data: MessageSummary[];
   hasMore: boolean;
@@ -35,6 +54,7 @@ export interface Info {
   mcp: string;
   providers: Record<string, Record<string, string>>;
   smtp: { host: string; port: number; auth: string } | null;
+  sources?: string;
 }
 
 export class ApiError extends Error {
@@ -69,6 +89,7 @@ const enc = encodeURIComponent;
 export const api = {
   info: () => call<Info>("/api/info"),
   mailboxes: () => call<{ data: Mailbox[] }>("/api/mailboxes").then((r) => r.data),
+  sources: () => call<{ data: Source[] }>("/api/sources").then((r) => r.data),
   messages: (q: string, cursor?: string | null, limit = 50) =>
     call<Page>(
       `/api/messages?q=${enc(q)}&limit=${limit}${cursor ? `&cursor=${enc(cursor)}` : ""}`,
@@ -90,7 +111,8 @@ export const api = {
 export type MailEvent =
   | { type: "message.created"; message: MessageSummary }
   | { type: "message.deleted"; id: string; mailbox: string }
-  | { type: "mailbox.deleted"; mailbox: string };
+  | { type: "mailbox.deleted"; mailbox: string }
+  | { type: "source.changed"; source: string };
 
 export type Connection = "connecting" | "live" | "offline";
 
@@ -109,7 +131,7 @@ export function useMailEvents(q: string, onEvent: (e: MailEvent) => void): Conne
     source.addEventListener("message.created", (e) =>
       handler.current({ type: "message.created", message: JSON.parse(e.data) }),
     );
-    for (const type of ["message.deleted", "mailbox.deleted"] as const)
+    for (const type of ["message.deleted", "mailbox.deleted", "source.changed"] as const)
       source.addEventListener(type, (e) => handler.current(JSON.parse(e.data)));
     return () => source.close();
   }, [q]);

@@ -1,6 +1,6 @@
 // The search language shared by the dashboard, /api and MCP:
 //
-//   to:dev@northwind.test from:supabase subject:"confirm" mailbox:slot3 has:attachment magic link
+//   to:dev@northwind.test from:supabase subject:"confirm" mailbox:slot3 source:smtp has:attachment magic link
 //
 // to/from/subject and bare words match substrings, ignoring case, except that a complete address
 // (to:dev@northwind.test) matches only that address, never other-dev@northwind.test. Repeating a key ORs its
@@ -14,6 +14,7 @@ export interface Query {
   subject: string[];
   mailbox: string[];
   provider: string[];
+  source: string[];
   hasAttachment: boolean;
   after: string | null;
   before: string | null;
@@ -24,6 +25,7 @@ export interface Query {
 export interface Searchable {
   mailbox: string;
   provider: string;
+  source: string;
   /** The From header and the SMTP envelope sender. */
   from: string;
   /** To, Cc, Bcc and the SMTP envelope recipients, one per line. */
@@ -48,6 +50,7 @@ const KEYS = new Set([
   "subject",
   "mailbox",
   "provider",
+  "source",
   "has",
   "after",
   "before",
@@ -84,6 +87,7 @@ export function emptyQuery(): Query {
     subject: [],
     mailbox: [],
     provider: [],
+    source: [],
     hasAttachment: false,
     after: null,
     before: null,
@@ -112,7 +116,7 @@ export function parseQuery(input: string | null | undefined): Query {
           q.before = isoTime(value, key);
           break;
         default:
-          (q[key as "from" | "to" | "subject" | "mailbox" | "provider"]).push(
+          (q[key as "from" | "to" | "subject" | "mailbox" | "provider" | "source"]).push(
             value,
           );
       }
@@ -129,6 +133,7 @@ export function formatQuery(q: Query): string {
   return [
     ...q.mailbox.map((s) => `mailbox:${v(s)}`),
     ...q.provider.map((s) => `provider:${v(s)}`),
+    ...q.source.map((s) => `source:${v(s)}`),
     ...q.from.map((s) => `from:${v(s)}`),
     ...q.to.map((s) => `to:${v(s)}`),
     ...q.subject.map((s) => `subject:${v(s)}`),
@@ -153,6 +158,7 @@ export function matches(q: Query, m: Searchable): boolean {
   return (
     any(q.mailbox, (t) => same(m.mailbox, t)) &&
     any(q.provider, (t) => same(m.provider, t)) &&
+    any(q.source, (t) => same(m.source, t)) &&
     any(q.from, (t) => address(m.from, m.fromAddresses, t)) &&
     any(q.to, (t) => address(m.recipients, m.recipientAddresses, t)) &&
     any(q.subject, (t) => has(m.subject, t)) &&
@@ -173,6 +179,7 @@ export function matches(q: Query, m: Searchable): boolean {
 export const COLUMNS: Record<keyof Searchable, string> = {
   mailbox: "search_mailbox",
   provider: "search_provider",
+  source: "search_source",
   from: "search_from",
   recipients: "search_to",
   fromAddresses: "search_from_addrs",
@@ -199,6 +206,7 @@ export function toSql(q: Query): { where: string; params: string[] } {
   };
   anyOf(q.mailbox, (t) => equals(COLUMNS.mailbox, t));
   anyOf(q.provider, (t) => equals(COLUMNS.provider, t));
+  anyOf(q.source, (t) => equals(COLUMNS.source, t));
   const address = (display: string, index: string) => (t: string) =>
     COMPLETE_ADDRESS.test(t) ? contains(index, `\n${t}\n`) : contains(display, t);
   anyOf(q.from, address(COLUMNS.from, COLUMNS.fromAddresses));

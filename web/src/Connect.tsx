@@ -45,6 +45,14 @@ export function ConnectPanel({ info, intro }: { info: Info; intro?: string }) {
           <Snippet value={`${info.smtp.host}:${info.smtp.port}`} />
         </Section>
       )}
+      <Section
+        title="Mailpit"
+        note="Mail that lands in a Mailpit (Supabase's, say) can be copied in too, as it arrives, into a mailbox named after it. Add one at runtime, or list it in the config file (sources.mailpit) or DEVMAILBOX_MAILPIT=name=url."
+      >
+        <Snippet
+          value={`curl -X PUT ${info.sources ?? `${info.api}/sources`}/ws1 \\\n  -H 'content-type: application/json' \\\n  -d '{"url": "http://localhost:54324"}'`}
+        />
+      </Section>
       <Section title="Agents" note="Add the MCP server, and install skill/SKILL.md from the devmailbox repository as a skill.">
         <Snippet value={`claude mcp add --transport http devmailbox ${info.mcp}`} />
       </Section>

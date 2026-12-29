@@ -26,7 +26,7 @@ export function registerWebMcp(): () => void {
     {
       name: "devmailbox_search",
       description:
-        "Search caught email across every mailbox, newest first. Query: to:, from:, subject:, mailbox:, has:attachment and bare words.",
+        "Search caught email across every mailbox, newest first. Query: to:, from:, subject:, mailbox:, source:, has:attachment and bare words.",
       inputSchema: { type: "object", properties: { query: { type: "string" } } },
       execute: async (i) => text((await api.messages(String(i.query ?? ""), null, 20)).data),
     },

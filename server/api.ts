@@ -8,6 +8,7 @@ import { extractCodes, extractLinks } from "./extract.ts";
 import { BadRequest, MAX_WAIT_MS, type Mail } from "./mail.ts";
 import type { Message } from "./message.ts";
 import { matches, parseQuery, QueryError, type Query } from "./query.ts";
+import { SourceError, type Sources } from "./sources/index.ts";
 
 export const VERSION = "0.1.1";
 
@@ -40,7 +41,13 @@ const MessageSummary = z
   .object({
     id: z.string(),
     mailbox: z.string(),
-    provider: z.string().openapi({ description: "How it arrived: a provider name or smtp." }),
+    provider: z
+      .string()
+      .openapi({ description: "How it arrived: a provider name (resend), smtp, or mailpit." }),
+    source: z.string().openapi({
+      description:
+        "The source it came from: smtp, resend, or a Mailpit source's name. See /api/sources.",
+    }),
     createdAt: z.string(),
     from: z.string(),
     to: z.array(z.string()),
@@ -68,8 +75,70 @@ const MessageBody = MessageSummary.extend({
   size: z.number().int(),
   providerData: z
     .record(z.string(), z.unknown())
-    .openapi({ description: "Provider-specific details (Resend: tags, template, last_event)." }),
+    .openapi({
+      description:
+        "Provider-specific details (Resend: tags, template, last_event; Mailpit: mailpitUrl, mailpitId, receivedAt, tags).",
+    }),
 }).openapi("Message");
+
+const Route = z
+  .object({
+    match: z.string().openapi({ description: "A search query, e.g. to:@ops.test", example: "to:@ops.test" }),
+    mailbox: z.string(),
+  })
+  .openapi("Route");
+
+const Source = z
+  .object({
+    name: z.string(),
+    kind: z.string().openapi({ description: "smtp, resend or mailpit" }),
+    definedIn: z.enum(["builtin", "config", "api"]),
+    mailbox: z
+      .string()
+      .nullable()
+      .openapi({ description: "Where its mail goes; null when each message picks (by credential)." }),
+    mailboxRule: z.string().openapi({ description: "How a message's mailbox is picked, in words." }),
+    routes: z.array(Route),
+    url: z.string().nullable().openapi({ description: "Mailpit's address, without credentials." }),
+    settings: z
+      .object({ backfill: z.boolean(), events: z.boolean(), pollSeconds: z.number() })
+      .nullable(),
+    status: z.object({
+      state: z.enum(["starting", "live", "polling", "error", "stopped", "listening", "off"]).openapi({
+        description:
+          "live: following Mailpit's event stream. polling: checking every pollSeconds. error: the last attempt failed; retrying.",
+      }),
+      error: z.string().nullable(),
+      lastSyncAt: z.string().nullable(),
+      version: z.string().nullable(),
+    }),
+    messages: z.number().int().openapi({ description: "Its messages in devmailbox now." }),
+  })
+  .openapi("Source");
+
+const PutSource = z
+  .object({
+    kind: z.literal("mailpit").optional(),
+    url: z.string().openapi({
+      description:
+        "Mailpit's web address (with its webroot, if any). Credentials in it (http://user:pass@host) are sent as basic auth.",
+      example: "http://hades.example.ts.net:54324",
+    }),
+    mailbox: z.string().optional().openapi({ description: "Where its mail goes. Default: the source's name." }),
+    routes: z.array(Route).optional().openapi({ description: "Checked in order before mailbox; the first match wins." }),
+    backfill: z
+      .boolean()
+      .optional()
+      .openapi({ description: "Take in the mail Mailpit already holds when first reached. Default true." }),
+    events: z.boolean().optional().openapi({ description: "Follow Mailpit's event stream. Default true." }),
+    pollSeconds: z
+      .number()
+      .optional()
+      .openapi({ description: "How often to poll when events are off or the stream is down. Default 5." }),
+  })
+  .openapi("PutSource");
+
+const SourceName = z.object({ name: z.string() });
 
 const Mailbox = z
   .object({
@@ -113,7 +182,7 @@ const QueryParam = z
   .optional()
   .openapi({
     description:
-      'Search: to:, from:, subject:, mailbox:, provider:, has:attachment, after:, before: and bare words. e.g. `to:dev@northwind.test subject:"confirm"`',
+      'Search: to:, from:, subject:, mailbox:, provider:, source:, has:attachment, after:, before: and bare words. e.g. `to:dev@northwind.test subject:"confirm"`',
     example: "to:dev@northwind.test",
   });
 
@@ -128,6 +197,13 @@ const errorResponses = {
   400: { description: "Bad request", content: { "application/json": { schema: ErrorBody } } },
   404: { description: "Not found", content: { "application/json": { schema: ErrorBody } } },
 } as const;
+const conflict = {
+  403: { description: "Sources can't be changed through the API", content: { "application/json": { schema: ErrorBody } } },
+  409: {
+    description: "Built in or defined in the config file",
+    content: { "application/json": { schema: ErrorBody } },
+  },
+} as const;
 
 const json = <T extends z.ZodType>(schema: T, description: string) => ({
   description,
@@ -138,7 +214,7 @@ const json = <T extends z.ZodType>(schema: T, description: string) => ({
 
 export class ApiError extends Error {
   constructor(
-    readonly status: 400 | 403 | 404 | 408,
+    readonly status: 400 | 403 | 404 | 408 | 409,
     readonly code: string,
     message: string,
   ) {
@@ -194,6 +270,7 @@ const DOWNLOAD_HEADERS = {
 
 export function createApi(
   mail: Mail,
+  sources: Sources,
   info: (origin: string) => Record<string, unknown>,
 ) {
   const app = new OpenAPIHono({
@@ -216,6 +293,8 @@ export function createApi(
 
   app.onError((err, c) => {
     if (err instanceof ApiError)
+      return c.json({ error: { code: err.code, message: err.message } }, err.status);
+    if (err instanceof SourceError)
       return c.json({ error: { code: err.code, message: err.message } }, err.status);
     if (err instanceof BadRequest)
       return c.json({ error: { code: "bad_request", message: err.message } }, 400);
@@ -276,6 +355,76 @@ export function createApi(
       const n = mail.deleteMailbox(c.req.valid("param").name);
       if (n === null) throw notFound("mailbox");
       return c.json({ deleted: n }, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/api/sources",
+      tags: ["sources"],
+      description:
+        "Every way mail comes in: the SMTP sink and provider APIs (built in) and the Mailpit instances devmailbox pulls from, with their state. Search one with source:<name>.",
+      responses: { 200: json(z.object({ data: z.array(Source) }), "Every source") },
+    }),
+    (c) => c.json({ data: sources.list() }, 200),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/api/sources/{name}",
+      tags: ["sources"],
+      request: { params: SourceName },
+      responses: { 200: json(Source, "The source"), ...errorResponses },
+    }),
+    (c) => {
+      const s = sources.get(c.req.valid("param").name);
+      if (!s) throw notFound("source");
+      return c.json(s, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "put",
+      path: "/api/sources/{name}",
+      tags: ["sources"],
+      description:
+        "Add a Mailpit instance to pull mail from, or change one added this way. devmailbox keeps it across restarts and starts at once; it doesn't need to be reachable yet (see status). Mail deleted in Mailpit stays here.",
+      request: {
+        params: SourceName,
+        body: { content: { "application/json": { schema: PutSource } }, required: true },
+      },
+      responses: {
+        200: json(Source, "Changed"),
+        201: json(Source, "Added"),
+        ...errorResponses,
+        ...conflict,
+      },
+    }),
+    async (c) => {
+      const { source, created } = await sources.put(c.req.valid("param").name, c.req.valid("json"));
+      return created ? c.json(source, 201) : c.json(source, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "delete",
+      path: "/api/sources/{name}",
+      tags: ["sources"],
+      description: "Stop pulling from a Mailpit added through the API. Its messages stay.",
+      request: { params: SourceName },
+      responses: {
+        200: json(z.object({ deleted: z.boolean() }), "Removed"),
+        ...errorResponses,
+        ...conflict,
+      },
+    }),
+    async (c) => {
+      await sources.remove(c.req.valid("param").name);
+      return c.json({ deleted: true }, 200);
     },
   );
 

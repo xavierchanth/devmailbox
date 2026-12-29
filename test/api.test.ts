@@ -86,7 +86,7 @@ describe("unified inbox", () => {
 
     const all = (await get(`/api/messages?q=${encodeURIComponent("to:new@northwind.test")}`)).body;
     expect(all.data.map((m: { id: string }) => m.id)).toEqual([b, a]);
-    expect(all.data[0]).toMatchObject({ mailbox: "inbox-b", provider: "resend", subject: "Welcome back" });
+    expect(all.data[0]).toMatchObject({ mailbox: "inbox-b", provider: "resend", source: "resend", subject: "Welcome back" });
 
     const p1 = (await get(`/api/messages?q=welcome&limit=1`)).body;
     expect(p1).toMatchObject({ hasMore: true, nextCursor: b });

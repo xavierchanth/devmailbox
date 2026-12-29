@@ -19,8 +19,13 @@ export interface NewAttachment {
 
 export interface NewMessage {
   mailbox: string;
-  /** Which way in: a provider name ("resend") or "smtp". */
+  /** Which way in: a provider name ("resend"), "smtp" or "mailpit". */
   provider: string;
+  /**
+   * The source it came from: "smtp", a provider name ("resend"), or a Mailpit source's name.
+   * Defaults to `provider` when left out.
+   */
+  source?: string;
   from: string;
   to: string[];
   cc: string[];
@@ -57,6 +62,7 @@ export interface MessageSummary {
   id: string;
   mailbox: string;
   provider: string;
+  source: string;
   createdAt: string;
   from: string;
   to: string[];
